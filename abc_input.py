@@ -19,6 +19,11 @@ def normalize_abc(text):
     if fence:
         t = fence.group(1).strip()
         notes.append("removed code fence")
+    # Graydient's options parser splits on "/", so a slot value is cut at the first slash (M:7/8, L:1/8,
+    # Q:1/4=132). "$$" stands in for "/" (ABC never uses "$$").
+    if "$$" in t:
+        t = t.replace("$$", "/")
+        notes.append("slash marker '$$'")
     for marker in NEWLINE_MARKERS:
         if marker in t:
             t = t.replace(marker, "\n")
