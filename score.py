@@ -10,7 +10,7 @@ import os
 import folder_paths
 
 from . import m3ds
-from .abc_input import normalize_abc
+from .abc_input import looks_like_abc, normalize_abc
 from .cover import _resolve
 
 PACKAGE_FORMAT = "yue2-score"
@@ -139,6 +139,10 @@ class YuE2FastSource:
         has_image = any((v or "").strip() for v in images.values())
         has_audio = any((v or "").strip() for v in audios.values())
         stored = {}
+        if (abc_text or "").strip() and (has_image or has_audio) and not looks_like_abc(abc_text):
+            logging.warning("YuE2Fast: ignoring abc_text %r (not ABC); using the attached score PNG / source audio",
+                            abc_text[:200])
+            abc_text = ""
         if (abc_text or "").strip():
             if has_image or has_audio:
                 logging.warning("YuE2Fast: ABC text was given along with a score PNG / source audio; using the ABC text")

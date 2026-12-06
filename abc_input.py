@@ -11,6 +11,16 @@ _KEY_LINE_END = re.compile(
     r"(?m)^(K:[ \t]*[A-G][#b]?(?:[ \t]*(?:major|minor|maj|min|mix|dor|phr|lyd|loc|ion|aeo|m)\b)?)[ \t]+(?=\S)")
 
 
+def looks_like_abc(text):
+    """False for a stray value (e.g. a number left in the slot): no bar line and no `X:`-style field."""
+    return "|" in (text or "") or bool(re.search(r"(?:^|\s|@@|\\n)[A-Za-z]:", text or ""))
+
+
+def _received(text):
+    shown = text if len(text) <= 200 else text[:200] + "..."
+    return f"received {len(text)} chars: {shown!r}"
+
+
 def normalize_abc(text):
     """Return (abc, notes). Raises ValueError if the text can't be a score."""
     notes = []
@@ -34,11 +44,13 @@ def normalize_abc(text):
         t = _FIELD_START.sub("\n", t)
         t = _KEY_LINE_END.sub(r"\1\n", t)
         notes.append("rebuilt line breaks from flattened text")
-    t = "\n".join(line.rstrip() for line in t.split("\n")).strip()
+    t = "\n".join(line.strip() for line in t.split("\n")).strip()
     if not re.search(r"(?m)^K:", t):
-        raise ValueError("abc_text needs a 'K:' key line (e.g. K:Am) before the music")
+        raise ValueError("abc_text needs a 'K:' key line (e.g. K:Am) before the music. This is the /slot2 text; "
+                         "if it stops short, a '/' cut it off (write '/' as '$$'). Leave /slot2 out to use an "
+                         "attached score PNG. " + _received(text))
     if "|" not in t:
-        raise ValueError("abc_text has no bar lines ('|') -- is it really ABC notation?")
+        raise ValueError("abc_text has no bar lines ('|') -- is it really ABC notation? " + _received(text))
     return t, notes
 
 
