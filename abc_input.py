@@ -30,10 +30,12 @@ def normalize_abc(text):
         t = fence.group(1).strip()
         notes.append("removed code fence")
     # Graydient's options parser splits on "/", so a slot value is cut at the first slash (M:7/8, L:1/8,
-    # Q:1/4=132). "$$" stands in for "/" (ABC never uses "$$").
-    if "$$" in t:
-        t = t.replace("$$", "/")
-        notes.append("slash marker '$$'")
+    # Q:1/4=132). ";" stands in for "/" (ABC doesn't use ";"). "$$" is accepted too, but Graydient cuts
+    # slot values there as well, so it only helps other frontends.
+    for slash in ("$$", ";"):
+        if slash in t:
+            t = t.replace(slash, "/")
+            notes.append(f"slash marker {slash!r}")
     for marker in NEWLINE_MARKERS:
         if marker in t:
             t = t.replace(marker, "\n")
@@ -47,7 +49,7 @@ def normalize_abc(text):
     t = "\n".join(line.strip() for line in t.split("\n")).strip()
     if not re.search(r"(?m)^K:", t):
         raise ValueError("abc_text needs a 'K:' key line (e.g. K:Am) before the music. This is the /slot2 text; "
-                         "if it stops short, a '/' cut it off (write '/' as '$$'). Leave /slot2 out to use an "
+                         "if it stops short, a '/' cut it off (write '/' as ';'). Leave /slot2 out to use an "
                          "attached score PNG. " + _received(text))
     if "|" not in t:
         raise ValueError("abc_text has no bar lines ('|') -- is it really ABC notation? " + _received(text))
