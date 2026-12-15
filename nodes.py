@@ -25,9 +25,15 @@ MODELS = {
                  "weights_manifest.json", "qwen.tiktoken", "model.safetensors"]),
     "YuE2-Vae": ("m-a-p/YuE2-Vae", "9a94e1d0ea9f8087e98f77fa88df4a4068104d2a",
                  ["config.json", "weights_manifest.json", "model.safetensors"]),
+    # goldhub/YuE2-RS-FTW-4.6B v2: m-a-p's layout, 38 layers instead of 28 (read from config.json).
+    "YuE2-RS-FTW-4.6B-v2": ("goldhub/YuE2-RS-FTW-4.6B_v2", "989cd2a56cdf68c3c4eb0da0831c5e0cdafa1f59",
+                            ["config.json", "generation_config.json", "yue2_generation_config.json",
+                             "weights_manifest.json", "qwen.tiktoken", "model.safetensors"]),
 }
+BACKBONES = {0: "YuE2-3B", 1: "YuE2-RS-FTW-4.6B-v2"}
 
 _PIPELINE = None
+_PIPELINE_BACKBONE = None
 
 
 def _candidate_roots():
@@ -60,8 +66,11 @@ def _model_dir(name):
     return target
 
 
-def _pipeline(backend):
-    global _PIPELINE
+def _pipeline(backend, backbone="YuE2-3B"):
+    global _PIPELINE, _PIPELINE_BACKBONE
+    if _PIPELINE is not None and _PIPELINE_BACKBONE != backbone:
+        _PIPELINE = None
+        mm.soft_empty_cache()
     if _PIPELINE is None:
         from .yue2.pipeline import YuE2Pipeline
         mm.unload_all_models()
@@ -69,10 +78,11 @@ def _pipeline(backend):
         device = mm.get_torch_device()
         total_gib = torch.cuda.get_device_properties(device).total_memory / 2**30
         start = time.perf_counter()
-        _PIPELINE = YuE2Pipeline(_model_dir("YuE2-3B"), _model_dir("YuE2-Vae"), device=str(device),
+        _PIPELINE = YuE2Pipeline(_model_dir(backbone), _model_dir("YuE2-Vae"), device=str(device),
                                  memory_budget_gib=total_gib, backend=backend,
                                  verify_hashes=False, progress=True)
-        logging.info("YuE2Fast: pipeline ready in %.1fs", time.perf_counter() - start)
+        _PIPELINE_BACKBONE = backbone
+        logging.info("YuE2Fast: pipeline ready (%s) in %.1fs", backbone, time.perf_counter() - start)
     _PIPELINE.backend = backend
     return _PIPELINE
 
@@ -107,12 +117,17 @@ class YuE2FastSong:
             "lora_on": ("INT", {"default": 0, "min": 0, "max": 2, "tooltip": "1 = Two Steps From Hell LoRA pair (AR + NAR, epic orchestral trailer music). 2 = Instrumental-CoT LoRA (AR only): instrumentals planned from section tags in `lyrics` ([instrumental] / [intro] [verse]... / [intro 0:00-0:15]...), forces cot=full, no voice stripping. 0 = base model. Applied as forward-time deltas."}),
             "lora_ar_scale": ("FLOAT", {"default": -1.0, "min": -1.0, "max": 1.0, "step": 0.05, "tooltip": "AR (planning) adapter strength. -1 = the adapter's recommended (SFH 0.5, instrumental-cot 1.0)."}),
             "lora_nar_scale": ("FLOAT", {"default": -1.0, "min": -1.0, "max": 1.0, "step": 0.05, "tooltip": "NAR (synthesis) strength, Two Steps From Hell only (0.3-0.7 recommended). -1 = its default 0.5. Ignored by instrumental-cot."}),
+            "model": ("INT", {"default": 0, "min": 0, "max": 1, "tooltip": "Backbone. 0 = m-a-p YuE2-3B (28 layers). 1 = goldhub YuE2-RS-FTW-4.6B v2 (38 layers, ~1.3x slower; the 3B LoRAs are disabled on it)."}),
             "cot": ("INT", {"default": 0, "min": 0, "max": 3, "tooltip": "Score-planning mode as a number (Graydient slots 4-8 are numeric only). 0 = auto (the `planning` widget for text mode; for a supplied score: chord symbols -> full, else melody). 1 = full (melody + chords). 2 = melody only. 3 = off (no score at all: a supplied score is ignored and only style/lyrics/seed are used)."}),
         }}
 
     def generate(self, style, lyrics, planning, seed, max_abc_tokens, max_duration, acoustic_steps,
                  temperature=1.0, top_p=0.95, top_k=100, repetition_penalty=1.2, guidance=0.0, backend="torch", abc=None,
-                 instrumental=0, lora_on=0, lora_ar_scale=-1.0, lora_nar_scale=-1.0, cot=0):
+                 instrumental=0, lora_on=0, lora_ar_scale=-1.0, lora_nar_scale=-1.0, model=0, cot=0):
+        backbone = BACKBONES.get(int(model), "YuE2-3B")
+        if backbone != "YuE2-3B" and int(lora_on):
+            logging.warning("YuE2Fast: the 3B LoRAs address layers by index and do not fit %s; ignoring lora_on", backbone)
+            lora_on = 0
         abc = (abc or "").strip() or None
         lora_on = int(lora_on)
         if lora_on == 2:
@@ -155,10 +170,10 @@ class YuE2FastSong:
         logging.info("YuE2Fast inputs: %s", json.dumps({
             "planning": planning, "cot": int(cot), "seed": seed, "max_abc_tokens": max_abc_tokens, "max_duration": max_duration,
             "acoustic_steps": acoustic_steps, "guidance": guidance, "backend": backend, "instrumental": instrumental, "vocals_only": vocals_only,
-            "lora_on": bool(lora_on), "lora_ar_scale": lora_ar_scale, "lora_nar_scale": lora_nar_scale,
+            "model": backbone, "lora_on": bool(lora_on), "lora_ar_scale": lora_ar_scale, "lora_nar_scale": lora_nar_scale,
             "style": style[:200], "lyrics_chars": len(lyrics), "lyrics_head": lyrics[:120],
             "abc_chars": len(abc or "")}))
-        pipe = _pipeline(backend)
+        pipe = _pipeline(backend, backbone)
         if lora_on:
             LORA.apply_lora(pipe._load_model(), {1: "two-steps-from-hell", 2: "instrumental-cot"}[lora_on],
                             lora_ar_scale, lora_nar_scale)
